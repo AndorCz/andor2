@@ -80,6 +80,7 @@ create table profiles (
   theme text default 'obsidian',
   solo_limit int4 default 10,
   autorefresh boolean default false,
+  thread_page_size smallint not null default 50 constraint profiles_thread_page_size_check check (thread_page_size in (10, 25, 50, 100, 200)),
   -- editor_bubble boolean default false,
   colors text[] default '{}',
   publish_consent boolean,

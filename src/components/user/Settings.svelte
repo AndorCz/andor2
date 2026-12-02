@@ -4,6 +4,7 @@
   import { supabase } from '@lib/database-browser'
   import { activeConversation } from '@lib/stores'
   import { showSuccess, showError } from '@lib/toasts'
+  import { DEFAULT_THREAD_PAGE_SIZE, THREAD_PAGE_SIZES, getThreadPageSize } from '@lib/thread-page-size'
 
   let { user = $bindable() } = $props()
 
@@ -11,6 +12,9 @@
   let password2 = $state('')
   let newEmail = $state(user.email)
   let originalAutorefresh = $state(user.autorefresh)
+  let originalThreadPageSize = $state(getThreadPageSize(user.thread_page_size))
+  let threadPageSize = $state(originalThreadPageSize)
+  let savingThreadPageSize = $state(false)
   let originalPublishConsent = $state(user.publish_consent)
   // let originalEditorBubble = user.editor_bubble
   let originalTheme = $state(user.theme)
@@ -41,6 +45,19 @@
     originalTheme = user.theme
     showSuccess('Nastavení bylo uloženo')
     if (theme) { window.location.href = '/settings' }
+  }
+
+  async function saveThreadPageSize () {
+    if (savingThreadPageSize || threadPageSize === originalThreadPageSize) { return }
+    savingThreadPageSize = true
+    try {
+      const { error } = await supabase.from('profiles').update({ thread_page_size: threadPageSize }).eq('id', user.id)
+      if (error) { return showError(error.message) }
+      originalThreadPageSize = user.thread_page_size = threadPageSize
+      showSuccess('Nastavení bylo uloženo')
+    } finally {
+      savingThreadPageSize = false
+    }
   }
 
   async function deleteUser () {
@@ -156,6 +173,16 @@
         <option value={false}>Nesouhlasím</option>
       </select>
       <button onclick={updateUser} class='material' disabled={originalPublishConsent === user.publish_consent} title='Uložit' use:tooltip>check</button>
+    </div>
+
+    <h2><label for='threadPageSize'>Počet příspěvků na stránku</label></h2>
+    <div class='rowInner'>
+      <select bind:value={threadPageSize} id='threadPageSize' disabled={savingThreadPageSize}>
+        {#each THREAD_PAGE_SIZES as size (size)}
+          <option value={size}>{size}{size === DEFAULT_THREAD_PAGE_SIZE ? ' (výchozí)' : ''}</option>
+        {/each}
+      </select>
+      <button onclick={saveThreadPageSize} class='material' disabled={savingThreadPageSize || originalThreadPageSize === threadPageSize} aria-label='Uložit počet příspěvků na stránku' title='Uložit' use:tooltip>check</button>
     </div>
 
     <h2>Auto-refresh herních příspěvků</h2>

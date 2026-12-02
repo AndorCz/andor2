@@ -6,6 +6,7 @@
   import { platform } from '@components/common/MediaQuery.svelte'
   import { waitForMediaLoad } from '@lib/utils'
   import { supabase, handleError } from '@lib/database-browser'
+  import { getThreadPageSize } from '@lib/thread-page-size'
   import { showSuccess, showError } from '@lib/toasts'
   import Post from '@components/common/Post.svelte'
   import ImagePost from '@components/common/ImagePost.svelte'
@@ -14,6 +15,7 @@
   import TextareaExpandable from '@components/common/TextareaExpandable.svelte'
 
   const { user = {}, game = {}, character = {}, concept = {}, readonly } = $props()
+  const displayIncrement = getThreadPageSize(user.thread_page_size)
 
   let inputEl = $state(null)
   let postsEl = $state(null)
@@ -24,13 +26,11 @@
   let isGenerating = $state(false)
   let hasMorePosts = $state(true)
   let displayedPosts = $state([])
-  let displayedCount = $state(50)
+  let displayedCount = $state(displayIncrement)
   let isCharacterOpen = $state(false)
   let userHasScrolledUp = $state(false)
   let distanceFromBottom = $state(0)
   let previousPostsLength = 0
-
-  const displayIncrement = 50
 
   onMount(async () => {
     await loadPosts()

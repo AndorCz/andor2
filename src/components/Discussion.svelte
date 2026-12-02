@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { platform } from '@components/common/MediaQuery.svelte'
   import { getSavedStore } from '@lib/stores'
+  import { getThreadPageLimit } from '@lib/thread-page-size'
   import { showSuccess, showError } from '@lib/toasts'
   import { supabase, handleError, sendPost } from '@lib/database-browser'
   import { clone, isFilledArray, addCharacterNameStyles } from '@lib/utils'
@@ -10,7 +11,7 @@
 
   let { user = {}, data = {}, canModerate = false, slug, contentSection, isPermitted = true, thread, unread = $bindable(0), useIdentities = false, mentionList = [] } = $props()
 
-  const limit = unread > 50 ? Math.min(unread, 500) : 50
+  const limit = getThreadPageLimit(user.thread_page_size, unread)
   const showDiscussion = data.open_discussion || isPermitted
   const discussionStore = getSavedStore(slug)
   const canChangeOrder = contentSection === 'games' || contentSection === 'boards'

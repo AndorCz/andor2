@@ -3,6 +3,7 @@
   import { sendPost } from '@lib/database-browser'
   import { platform } from '@components/common/MediaQuery.svelte'
   import { getSavedStore } from '@lib/stores'
+  import { getThreadPageLimit } from '@lib/thread-page-size'
   import { outputTextStream } from '@lib/browser/generation'
   import { clone, addURLParam } from '@lib/utils'
   import { showSuccess, showError } from '@lib/toasts'
@@ -39,7 +40,7 @@
   let pageUnread = $state(0)
   let loadRequest = 0
 
-  const limit = unread > 50 ? Math.min(unread, 500) : 50
+  const limit = getThreadPageLimit(user.thread_page_size, unread)
   const orderStore = getSavedStore('discussion-order-' + game.game_thread, { ascending: false })
   const ascending = $derived($orderStore.ascending === true)
   const latestPage = $derived(Math.max(0, (pages || 1) - 1))
