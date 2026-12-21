@@ -8,7 +8,7 @@ export async function onRequest ({ request, cookies, locals, redirect, url }, ne
       locals.runtime = locals.runtime || {}
       const env = locals.runtime.env || import.meta.env
       locals.runtime.env = env
-      if (!env.PUBLIC_SUPABASE_URL || !env.PRIVATE_GEMINI) throw new Error('Missing environment variables')
+      if (!env.PUBLIC_SUPABASE_URL) throw new Error('Missing environment variables')
 
       const supabase = createServerClient(
         env.PUBLIC_SUPABASE_URL,

@@ -188,13 +188,10 @@
   }
 
   async function addFont () {
-    // check if the font exists in google fonts
-    const response = await fetch(`https://www.googleapis.com/webfonts/v1/webfonts?key=AIzaSyDj3gKPr8w-lAH97ukj5tKEQcUtVXKj1wA&family=${newFont}`)
-    const data = await response.json()
-    if (data.error) { return showError('Font nenalezen') }
-    // add to the game
-    game.fonts = game.fonts || []
-    game.fonts = [...game.fonts, newFont]
+    const font = newFont.trim().replaceAll('+', ' ')
+    const response = await fetch('https://fonts.googleapis.com/css2?' + new URLSearchParams({ family: font }))
+    if (!response.ok) { return showError('Font nenalezen') }
+    game.fonts = [...(game.fonts || []), font]
     await updateGame()
     newFont = ''
   }

@@ -23,8 +23,17 @@ export const getStorytellerParams = (concept, history, npcSlugs, systemInstructi
 }
 
 export function getAI (env) {
-  if (!env.PRIVATE_GEMINI) { console.error('API key for Gemini is not set in environment variables') }
+  if (!env.PRIVATE_GEMINI) { throw new Error('Gemini není nakonfigurováno') }
   return new GoogleGenAI({ apiKey: env.PRIVATE_GEMINI })
+}
+
+// Keep provider error details out of API responses, logs and stored generation errors.
+export async function generateContent (ai, params) {
+  try {
+    return await ai.models.generateContent(params)
+  } catch {
+    throw new Error('Generování obsahu pomocí Gemini selhalo')
+  }
 }
 
 export function getChat (env, params) {

@@ -1,20 +1,20 @@
 import { Type } from '@google/genai'
 import { generateImage } from '@lib/server/replicate'
 import { getStamp, clone } from '@lib/utils'
-import { getAI } from '@lib/solo/server-gemini'
+import { generateContent, getAI } from '@lib/solo/server-gemini'
 import { getPrompts, getContext, fieldNames, assistantParams } from '@lib/solo/solo'
 
 // Generate content of a single field of a solo game concept
 export const POST = async ({ request, locals, redirect }) => {
+  const { conceptId, field, value } = await request.json().catch(() => null) || {}
   try {
-    const { conceptId, field, value } = await request.json()
     if (!locals.user.id || !conceptId || !field) { return redirect(request.headers.get('referer') + '?toastType=error&toastText=' + encodeURIComponent('Chybí přihlášení a/nebo data o konceptu')) }
     const ai = getAI(locals.runtime.env)
 
     // Save updated field data, mark concept as generating and load current concept data
     const updatedConcept = { generating: [field] }
     if (typeof value === 'string' && field !== 'protagonist_names' && field !== 'inventory' && field !== 'abilities') { updatedConcept[field] = value } // If value is provided, update the field with it
-    const { data: conceptData, error: markingError } = await locals.supabase.from('solo_concepts').update(updatedConcept).eq('id', conceptId).select().single()
+    const { data: conceptData, error: markingError } = await locals.supabase.from('solo_concepts').update(updatedConcept).eq('id', conceptId).eq('author', locals.user.id).select().single()
     if (markingError) { throw new Error(markingError.message) }
 
     const prompts = getPrompts(conceptData)
@@ -34,7 +34,7 @@ export const POST = async ({ request, locals, redirect }) => {
     }
 
     // Generate new content
-    const modelResponse = await ai.models.generateContent(generationParams)
+    const modelResponse = await generateContent(ai, generationParams)
     if (modelResponse.candidates?.[0].finish_reason === 'SAFETY') { throw new Error('Generovaný obsah byl zablokován kvůli bezpečnostním pravidlům AI. Zkus prosím změnit zadání.') }
     // const responseLast = modelResponse.candidates?.[0]?.content?.parts?.[0]?.text || modelResponse.text // probably not needed
 
@@ -55,7 +55,7 @@ export const POST = async ({ request, locals, redirect }) => {
       if (conceptData.prompt_plan) { prompt += `\nVypravěč uvedl toto zadání: "${conceptData.prompt_plan}"` }
       generationParams.contents = [{ text: prompt, role: 'user' }]
 
-      const planResponse = await ai.models.generateContent(generationParams)
+      const planResponse = await generateContent(ai, generationParams)
       newData.generated_plan = planResponse.text
     }
 
@@ -89,7 +89,7 @@ export const POST = async ({ request, locals, redirect }) => {
     return new Response(JSON.stringify({ success: true }), { status: 200 })
   } catch (error) {
     console.error('Error in generateField API:', error)
-    await locals.supabase.from('solo_concepts').update({ generating: [] }).eq('id', await request.json().conceptId)
+    await locals.supabase.from('solo_concepts').update({ generating: [] }).eq('id', conceptId).eq('author', locals.user.id)
     return new Response(JSON.stringify({ error: { message: 'Chyba při generování pole: ' + error.message } }), { status: 500 })
   }
 }

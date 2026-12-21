@@ -1,7 +1,7 @@
 // Create a new game from a solo concept
 import { generateImage } from '@lib/server/replicate'
 import { getStamp, getImageUrl } from '@lib/utils'
-import { getAI, getStorytellerParams } from '@lib/solo/server-gemini'
+import { generateContent, getAI, getStorytellerParams } from '@lib/solo/server-gemini'
 import { getPrompts, assistantParams, getContext } from '@lib/solo/solo'
 
 function getErrorMessage (error) {
@@ -50,7 +50,7 @@ export const GET = async ({ request, locals }) => {
 
     // Generate player character portrait prompt
     const characterImagePromptMessage = { text: prompts.protagonist_image + `Postava se jmenuje "${characterName}"` }
-    const characterImagePromptResponse = await ai.models.generateContent({ ...assistantParams, contents: [{ text: context }, characterImagePromptMessage] })
+    const characterImagePromptResponse = await generateContent(ai, { ...assistantParams, contents: [{ text: context }, characterImagePromptMessage] })
     const portraitPrompt = characterImagePromptResponse.text
 
     // Create a new player character
@@ -83,14 +83,14 @@ export const GET = async ({ request, locals }) => {
       `
     }
     const storytellerParams = getStorytellerParams(concept)
-    const response = await ai.models.generateContent({ ...storytellerParams, contents: [firstPostPrompt] })
+    const response = await generateContent(ai, { ...storytellerParams, contents: [firstPostPrompt] })
     const firstPost = JSON.parse(response.text)
 
     // Generate illustration for the first post
     let firstImagePrompt = firstPost.image?.prompt
     if (!firstImagePrompt) {
       const metaPrompt = { text: prompts.first_image + `Pro následující popis scény vymysli jak scénu nejlépe vystihnout vizuálně a popiš jako plaintext prompt pro vygenerování ilustračního obrázku:\n${firstPost.post}` }
-      const firstImagePromptResponse = await ai.models.generateContent({ ...assistantParams, contents: [...context, metaPrompt] })
+      const firstImagePromptResponse = await generateContent(ai, { ...assistantParams, contents: [...context, metaPrompt] })
       firstImagePrompt = firstImagePromptResponse.text
     }
     const { data: sceneImage, error: sceneImageError } = await generateImage(locals.runtime.env, firstImagePrompt, 'scene')

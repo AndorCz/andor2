@@ -1,5 +1,5 @@
 import { Type } from '@google/genai'
-import { getAI } from '@lib/solo/server-gemini'
+import { generateContent, getAI } from '@lib/solo/server-gemini'
 import { getStamp } from '@lib/utils'
 import { generateImage } from '@lib/server/replicate'
 import { getPrompts, assistantParams, assistantInstructions } from '@lib/solo/solo'
@@ -188,7 +188,7 @@ async function generateConcept (locals, params, sendEvent) {
     if (currentGenerating.includes('protagonist_names')) {
       sendEvent('progress', { step: 'protagonist_names', message: 'Generuji jména pro postavu...' })
       const protagonistContents = [{ text: `Následující text popisuje setting pro TTRPG hru pod názvem "${name}":` }, { text: responseWorld.text }, { text: responseProtagonist.text }, { text: prompts.protagonist_names }]
-      const protagonistNamesResponse = await ai.models.generateContent({ ...assistantParams, ...structuredConfig, contents: protagonistContents })
+      const protagonistNamesResponse = await generateContent(ai, { ...assistantParams, ...structuredConfig, contents: protagonistContents })
       currentGenerating.splice(currentGenerating.indexOf('protagonist_names'), 1)
       const { error: updateErrorProtagonistNames } = await locals.supabase.from('solo_concepts').update({ protagonist_names: JSON.parse(protagonistNamesResponse.text), generating: currentGenerating }).eq('id', id)
       if (updateErrorProtagonistNames) { throw new Error(updateErrorProtagonistNames.message) }
@@ -199,7 +199,7 @@ async function generateConcept (locals, params, sendEvent) {
     if (currentGenerating.includes('abilities')) {
       sendEvent('progress', { step: 'abilities', message: 'Generuji schopnosti...' })
       const abilitiesContents = [{ text: `Následující text popisuje setting pro TTRPG hru pod názvem "${name}":` }, { text: responseWorld.text }, { text: responseProtagonist.text }, { text: prompts.abilities }]
-      const abilitiesResponse = await ai.models.generateContent({ ...assistantParams, ...structuredConfig, contents: abilitiesContents })
+      const abilitiesResponse = await generateContent(ai, { ...assistantParams, ...structuredConfig, contents: abilitiesContents })
       currentGenerating.splice(currentGenerating.indexOf('abilities'), 1)
       const { error: updateErrorAbilities } = await locals.supabase.from('solo_concepts').update({ abilities: JSON.parse(abilitiesResponse.text), generating: currentGenerating }).eq('id', id)
       if (updateErrorAbilities) { throw new Error(updateErrorAbilities.message) }
@@ -210,7 +210,7 @@ async function generateConcept (locals, params, sendEvent) {
     if (currentGenerating.includes('inventory')) {
       sendEvent('progress', { step: 'inventory', message: 'Generuji inventář...' })
       const inventoryContents = [{ text: `Následující text popisuje setting pro TTRPG hru pod názvem "${name}":` }, { text: responseWorld.text }, { text: responseProtagonist.text }, { text: prompts.inventory }]
-      const inventoryResponse = await ai.models.generateContent({ ...assistantParams, ...structuredConfig, contents: inventoryContents })
+      const inventoryResponse = await generateContent(ai, { ...assistantParams, ...structuredConfig, contents: inventoryContents })
       currentGenerating.splice(currentGenerating.indexOf('inventory'), 1)
       const { error: updateErrorInventory } = await locals.supabase.from('solo_concepts').update({ inventory: JSON.parse(inventoryResponse.text), generating: currentGenerating }).eq('id', id)
       if (updateErrorInventory) { throw new Error(updateErrorInventory.message) }
@@ -220,11 +220,10 @@ async function generateConcept (locals, params, sendEvent) {
     // Plan
     if (currentGenerating.includes('generated_plan')) {
       sendEvent('progress', { step: 'generated_plan', message: 'Generuji příběh...' })
-      const ai2 = getAI(env)
       const planConfig = { config: { responseSchema: { type: Type.OBJECT, properties: { text: { type: Type.STRING } } }, responseMimeType: 'application/json' } }
       const planContents = [{ text: `Následující text popisuje setting pro TTRPG hru pod názvem "${name}":` }, { text: responseWorld.text }, { text: responseFactions.text }, { text: responseLocations.text }, { text: responseCharacters.text }, { text: responseProtagonist.text }, { text: prompts.prompt_plan }]
       if (plan) { planContents.push({ text: `Vypravěč uvedl toto zadání: "${plan}"` }) }
-      const planResponse = await ai2.models.generateContent({ ...assistantParams, ...planConfig, contents: planContents, model: 'gemini-2.5-pro' })
+      const planResponse = await generateContent(ai, { ...assistantParams, ...planConfig, contents: planContents, model: 'gemini-2.5-pro' })
       const generatedPlan = { text: planResponse.text }
       currentGenerating.splice(currentGenerating.indexOf('generated_plan'), 1)
       const { error: updateErrorPlan } = await locals.supabase.from('solo_concepts').update({ generated_plan: generatedPlan.text, generating: currentGenerating }).eq('id', id)
@@ -237,31 +236,28 @@ async function generateConcept (locals, params, sendEvent) {
     if (updateError) { throw new Error(updateError.message) }
     console.log('Generation completed successfully for concept:', id)
   } catch (error) {
-    console.error('Error in generateConcept:', error)
-    await locals.supabase.from('solo_concepts').update({ generating: [], generation_error: error.message }).eq('id', id)
+    console.error('Error in generateConcept:', error.name, error.status)
+    await locals.supabase.from('solo_concepts').update({ generating: [], generation_error: 'Generování konceptu selhalo' }).eq('id', id)
     throw error
   }
 }
 
-export const GET = async ({ locals }) => {
-  return new Response('OK:' + locals.runtime.env.PRIVATE_GEMINI, { status: 200 })
-}
-
 export const POST = async ({ request, locals }) => {
-  console.log('Generating solo concept via SSE...')
-  const data = await request.json()
-  const { id, author, name } = data
+  if (!locals.user?.id) { return new Response(null, { status: 401 }) }
+  const data = await request.json().catch(() => null) || {}
+  const { id, name } = data
 
-  if (!id || !author || !name) {
-    console.error('Missing required fields for solo concept generation:', { id, author, name })
+  if (!id || !name) {
     return new Response(JSON.stringify({ error: { message: 'Některé povinné údaje chybí' } }), { status: 400 })
   }
 
-  const { error: startError } = await locals.supabase.from('solo_concepts').update({ generation_error: '' }).eq('id', id)
+  const { data: concept, error: startError } = await locals.supabase.from('solo_concepts').update({ generation_error: '' }).eq('id', id).eq('author', locals.user.id).select('id').maybeSingle()
   if (startError) {
     console.error('Error starting generation:', startError.message)
     return new Response(JSON.stringify({ error: { message: 'Error starting generation: ' + startError.message } }), { status: 500 })
   }
+
+  if (!concept) { return new Response(null, { status: 403 }) }
 
   // Create Server-Sent Events stream
   const stream = new ReadableStream({
@@ -283,9 +279,8 @@ export const POST = async ({ request, locals }) => {
         // Send completion event
         sendEvent('complete', { status: 'Generation completed' })
         controller.close()
-      } catch (error) {
-        console.error('Error in SSE generation:', error)
-        sendEvent('error', { message: error.message })
+      } catch {
+        sendEvent('error', { status: 'error', message: 'Generování konceptu selhalo' })
         controller.close()
       }
     }

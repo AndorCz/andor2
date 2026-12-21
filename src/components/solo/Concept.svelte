@@ -24,7 +24,7 @@
   onMount(async () => {
     if (user.id) {
       // Start SSE generation if concept needs generating
-      if (concept.generating.length > 0) {
+      if (concept.generating.length > 0 && concept.author.id === user.id) {
         startGeneration()
       } else {
         // Load open games for this concept
@@ -39,7 +39,6 @@
     try {
       const body = {
         id: concept.id,
-        author: user.id,
         name: concept.name,
         world: concept.prompt_world,
         plan: concept.prompt_plan,
@@ -98,7 +97,7 @@
       window.location.reload()
     }
 
-    if (data.message && data.message.includes('Error')) {
+    if (data.status === 'error') {
       // Handle error
       concept.generation_error = data.message
       concept.generating = []

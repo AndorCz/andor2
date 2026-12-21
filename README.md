@@ -90,7 +90,7 @@ npm install
 ```
 
 3. Set up environment variables:
-Copy `.env` and configure your API keys and secrets.
+Copy `.env` and configure your API keys and secrets. Set `PRIVATE_GEMINI` in your local `.env` and as a Cloudflare runtime secret. Never expose Gemini credentials through public environment variables or client code.
 
 4. Start Supabase locally (optional for development):
 ```bash
