@@ -73,17 +73,22 @@ The platform is primarily targeted at Czech-speaking TTRPG players but supports 
 
 The bell controls the game subscription across devices. Enabling it also connects the current browser. Settings can disconnect one browser without changing the games. Signing out disconnects that browser. Notifications open the game thread and omit post content.
 
-### Deployment
+### Shared database and preview
 
-1. Generate one persistent VAPID key pair per environment with `npx web-push@3.6.7 generate-vapid-keys` in a private terminal. Store the keys securely. Set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` as Supabase Edge Function secrets. Use the same public key for the Astro build variable `PUBLIC_VAPID_KEY`. Without it the push controls stay hidden.
-2. Generate a random secret with `openssl rand -hex 32`. Save it as `NOTIFY2_SECRET` in Edge Function secrets and as `notify2_secret` in Supabase Vault. Set Vault entry `notify2_url` to the environment's HTTPS function URL ending in `/functions/v1/notify2`. Keep the existing Vault entry `resend` for email. Never commit secrets.
-3. Coordinate the switch during a quiet period. Apply [the migration](supabase/migrations/20261224000100_web_push.sql) and immediately deploy with `supabase functions deploy notify2` from the repository root. The trigger and function must match. Notifications can be missed between those steps. The function checks the webhook secret instead of a user JWT.
-4. Build and deploy the site over HTTPS. On a test account enable the bell and wait over five minutes without activity. Post as a second player. Check public and private audiences, email delivery, click-through and device opt-out. On iOS launch the site from the Home Screen.
-5. Retire the old `notify` and `onesignal` deployments if still present after checking their callers. Revoke any OneSignal credentials previously written to logs.
+The existing `notify` trigger, `get_notification_data` and `notify2` handle email. The separate `notify3` trigger and Edge Function send only Web Push. All games are eligible. Only explicit `subscriptions.web_push` opt-ins count. The old `notification` flag is ignored. A post from any frontend can trigger delivery, including the live site.
+
+Cloudflare Pages previews on `*.pages.dev` connected to the Andor Supabase project use its public VAPID key. For other hosts set `PUBLIC_VAPID_KEY` at build time. Keep the private key in Edge Function secrets. Each browser origin has its own subscription, so use a stable preview hostname.
+
+### Deployment on a new project
+
+1. Generate a persistent VAPID pair in a private terminal with `npx web-push@3.6.7 generate-vapid-keys`. Set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in Supabase Edge Function secrets. Use the same public key for the frontend.
+2. Apply [the migration](supabase/migrations/20261224121614_web_push.sql) once and run `supabase functions deploy notify3`. Leave `notify2` alone. Set `notify3_secret` to a random secret in Vault and `notify3_url` to the project's HTTPS function URL ending in `/functions/v1/notify3`. The RPC checks the webhook secret against Vault. Removing the URL pauses push delivery.
+3. Enable the bell on an HTTPS preview, then leave that account inactive for over five minutes. Post as a second player. Check public and private audiences, click-through and device opt-out. On iOS launch the site from the Home Screen.
+4. Revoke any previously logged OneSignal credentials and retire unused legacy deployments after checking their callers.
 
 ### Local tests
 
-Run `deno test --allow-env --node-modules-dir=none supabase/functions/notify2/handler_test.ts` with Deno 2. HTTP requests are mocked. Set `PUSH_TEST_PGLITE` to the absolute path of an installed `@electric-sql/pglite/dist/index.js` and run `node --test tests/push-db.test.js` for the isolated migration test.
+Run `deno test --allow-env --node-modules-dir=none supabase/functions/notify3/handler_test.ts` with Deno 2. HTTP requests are mocked. Set `PUSH_TEST_PGLITE` to the absolute path of an installed `@electric-sql/pglite/dist/index.js` and run `node --test tests/push-db.test.js` for the isolated migration test.
 
 ## Getting Started
 

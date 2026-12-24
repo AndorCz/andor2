@@ -22,7 +22,7 @@
   const isStoryteller = game.characters.some(c => c.storyteller && c.player.id === user.id)
   const mentionList = $derived(game.characters.filter(char => char.state !== 'deleted').map(char => ({ id: char.id, name: char.name, type: 'character' })))
   const bookmarkId = $derived($bookmarks.games.find(b => b.id === game.id)?.bookmark_id)
-  let notificationEnabled = $state(game.subscription?.notification || false)
+  let notificationEnabled = $state(game.subscription?.web_push || false)
   let savingSubscription = $state(false)
   let emailEnabled = $state(game.subscription?.email || false)
 
@@ -61,7 +61,7 @@
   }
 
   async function toggleSubscription (channel) {
-    const push = channel === 'notification'
+    const push = channel === 'web_push'
     const enabled = !(push ? notificationEnabled : emailEnabled)
     savingSubscription = true
     try {
@@ -101,7 +101,7 @@
         {#if isPlayer}
           {#if pushConfigured && pushSupported}
             {#key notificationEnabled}
-              <button onclick={() => toggleSubscription('notification')} disabled={savingSubscription} class='material square' class:active={notificationEnabled} aria-pressed={notificationEnabled} title={notificationEnabled ? 'Vypnout oznámení z této hry' : 'Dostávat oznámení o nových příspěvcích'} use:tooltip>{notificationEnabled ? 'notifications_off' : 'notifications'}</button>
+              <button onclick={() => toggleSubscription('web_push')} disabled={savingSubscription} class='material square' class:active={notificationEnabled} aria-pressed={notificationEnabled} title={notificationEnabled ? 'Vypnout oznámení z této hry' : 'Dostávat oznámení o nových příspěvcích'} use:tooltip>{notificationEnabled ? 'notifications_off' : 'notifications'}</button>
             {/key}
           {/if}
           {#key emailEnabled}

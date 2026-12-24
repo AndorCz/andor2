@@ -1,6 +1,8 @@
 import { supabase } from '@lib/database-browser'
 
-const publicKey = import.meta.env.PUBLIC_VAPID_KEY
+// The application server public key is part of the browser subscription.
+const preview = location.hostname.endsWith('.pages.dev') && import.meta.env.PUBLIC_SUPABASE_URL === 'https://zwclrcefxleqmzhhfcte.supabase.co'
+const publicKey = import.meta.env.PUBLIC_VAPID_KEY || (preview ? 'BLv4pmkuECi7R4bMOSCUOEc-qlRTAJqAYl8YV7QmfVHbMAP0Mu6MWVYAXYq2JHkedf1zyT8k5_S_NUOHOJ56rK4' : '')
 const deviceKey = 'andor-push-device'
 export const pushConfigured = Boolean(publicKey)
 export const pushSupported = window.isSecureContext && 'Notification' in window && 'PushManager' in window && 'serviceWorker' in navigator

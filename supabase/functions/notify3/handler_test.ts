@@ -12,10 +12,9 @@ Deno.test('accepts only HTTPS push services', () => {
   }
 })
 
-Deno.test('authenticates webhook, sends separate emails, signs push and removes only expired devices', async () => {
+Deno.test('authenticates webhook, skips email, signs push and removes only expired devices', async () => {
   const keys = webPush.generateVAPIDKeys()
   const env = {
-    NOTIFY2_SECRET: 'test-secret',
     SUPABASE_URL: 'https://example.invalid',
     SUPABASE_SERVICE_ROLE_KEY: 'test',
     VAPID_PRIVATE_KEY: keys.privateKey,
@@ -29,19 +28,9 @@ Deno.test('authenticates webhook, sends separate emails, signs push and removes 
     globalThis.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input)
       calls.push(url.pathname)
-      if (url.pathname === '/rest/v1/rpc/get_game_notification') return Response.json({
-        recipients: [
-          { user_id: 'a', notification: true, email: true, email_address: 'a@example.org' },
-          { user_id: 'b', notification: false, email: true, email_address: 'b@example.org' }
-        ],
-        content: 'Test',
-        character: { id: 'hero', name: 'Hero', game: { id: 1, name: 'Game' } }
-      })
-      if (url.pathname === '/rest/v1/resend_api_key') return Response.json([{ api_key: 'test' }])
-      if (url.pathname === '/emails/batch') {
-        const emails = JSON.parse(String(init?.body))
-        assert.deepEqual(emails.map((mail: { to: string[] }) => mail.to), [['a@example.org'], ['b@example.org']])
-        return Response.json({})
+      if (url.pathname === '/rest/v1/rpc/get_push_notification') {
+        assert.deepEqual(JSON.parse(String(init?.body)), { post_id: 1, webhook_secret: 'test-secret' })
+        return Response.json({ recipients: ['a'], characterName: 'Hero', gameId: 1, title: 'Game' })
       }
       if (url.pathname === '/rest/v1/push_devices') {
         if (init?.method === 'DELETE') {
@@ -65,11 +54,11 @@ Deno.test('authenticates webhook, sends separate emails, signs push and removes 
     assert.equal(calls.length, 0)
     const result = await notify(new Request(env.SUPABASE_URL, {
       method: 'POST',
-      headers: { 'x-notify-secret': env.NOTIFY2_SECRET },
-      body: JSON.stringify({ record: { id: 1, owner_type: 'character' } })
+      headers: { 'x-notify-secret': 'test-secret' },
+      body: JSON.stringify({ post_id: 1 })
     }))
     assert.equal(result.status, 200, await result.text())
-    assert.ok(calls.includes('/emails/batch') && calls.includes('/live') && calls.includes('/expired'))
+    assert.ok(!calls.includes('/emails/batch') && calls.includes('/live') && calls.includes('/expired'))
     assert.equal(calls.filter(path => path === '/rest/v1/push_devices').length, 2)
   } finally {
     globalThis.fetch = originalFetch
