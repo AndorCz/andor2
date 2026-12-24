@@ -29,9 +29,11 @@ export async function sendPush (supabase: SupabaseClient, users: string[], messa
   const publicKey = Deno.env.get('VAPID_PUBLIC_KEY')
   const privateKey = Deno.env.get('VAPID_PRIVATE_KEY')
   if (!publicKey || !privateKey) throw new Error('Missing VAPID keys')
-  const { data, error } = await supabase.from('push_devices').select('id, endpoint, p256dh, auth').in('user_id', users)
+  const { data, error } = await supabase.from('push_devices').select('id, endpoint, p256dh, auth, game_views').in('user_id', users)
   if (error) throw error
-  const results = await Promise.allSettled(data.map(device => deliver(device, message, { publicKey, privateKey, subject: 'mailto:info@andor2.cz' })))
+  const now = Date.now() / 1000
+  const targets = data.filter(device => !Object.values<{ game: number, until: number }>(device.game_views).some(view => view?.game === message.gameId && view.until > now))
+  const results = await Promise.allSettled(targets.map(device => deliver(device, message, { publicKey, privateKey, subject: 'mailto:info@andor2.cz' })))
   const expired = results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : [])
   if (expired.length) {
     const { error } = await supabase.from('push_devices').delete().in('id', expired)

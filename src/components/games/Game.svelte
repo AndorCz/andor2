@@ -1,5 +1,5 @@
 <script>
-  import { pushConfigured, pushSupported, enablePush, pushError } from '@lib/browser/push'
+  import { pushConfigured, pushSupported, enablePush, pushError, trackPushGame } from '@lib/browser/push'
   import { onMount } from 'svelte'
   import { tooltip } from '@lib/tooltip'
   import { showSuccess } from '@lib/toasts'
@@ -25,6 +25,10 @@
   let notificationEnabled = $state(game.subscription?.web_push || false)
   let savingSubscription = $state(false)
   let emailEnabled = $state(game.subscription?.email || false)
+
+  $effect(() => {
+    if (isPlayer && pushConfigured && pushSupported && notificationEnabled) return trackPushGame(user.id, game.id)
+  })
 
   onMount(() => {
     // tabs are persisted for the purpose of saving with redirect (to astro)

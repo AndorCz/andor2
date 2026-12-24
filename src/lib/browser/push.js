@@ -1,3 +1,4 @@
+import { watchGameVisibility } from './game-visibility.js'
 import { supabase } from '@lib/database-browser'
 
 // The application server public key is part of the browser subscription.
@@ -66,4 +67,30 @@ export async function disablePush (currentUserId) {
 
 export function pushError () {
   window.showError(Notification.permission === 'denied' ? 'Povol oznámení pro Andor v nastavení prohlížeče.' : 'Nastavení oznámení se nepodařilo změnit.')
+}
+
+// Use keepalive for the final update when navigating away or closing a tab.
+export function trackPushGame (userId, gameId) {
+  const tabId = crypto.randomUUID()
+  let seq = 0
+  let token
+  let stop
+  function publish (visible) {
+    const device = JSON.parse(localStorage.getItem(deviceKey))
+    if (!token || device?.userId !== userId) return
+    fetch(`${import.meta.env.PUBLIC_SUPABASE_URL}/rest/v1/rpc/set_push_game_view`, {
+      method: 'POST',
+      keepalive: !visible,
+      headers: { apikey: import.meta.env.PUBLIC_SUPABASE_ANON_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_id: device.id, tab_id: tabId, game_id: visible ? gameId : null, seq: ++seq })
+    }).catch(() => {}) // A failed update is retried by the next heartbeat.
+  }
+  const { data } = supabase.auth.onAuthStateChange((event, session) => {
+    token = session?.user.id === userId ? session.access_token : null
+    if (token && !stop) stop = watchGameVisibility(publish)
+  })
+  return () => {
+    data.subscription.unsubscribe()
+    stop?.()
+  }
 }

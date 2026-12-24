@@ -2704,6 +2704,26 @@ create policy "Manage own push devices" on public.push_devices for all to authen
 -- Legacy subscriptions.notification can already be true without a Web Push opt-in.
 alter table public.subscriptions add column web_push boolean not null default false;
 
+alter table public.push_devices add column game_views jsonb not null default '{}'
+  check (jsonb_typeof(game_views) = 'object' and length(game_views::text) <= 32768);
+
+-- Each tab renews its own short lease. A sequence number prevents a late heartbeat
+-- from overwriting a newer hide event. Expired entries disappear on the next update.
+create or replace function public.set_push_game_view(device_id uuid, tab_id uuid, game_id int, seq bigint)
+returns void language sql security invoker set search_path = '' as $$
+  update public.push_devices d
+  set game_views = coalesce((
+    select jsonb_object_agg(key, value) from jsonb_each(d.game_views)
+    where value->'until' > to_jsonb(extract(epoch from now()))
+  ), '{}'::jsonb) || jsonb_build_object(tab_id::text, jsonb_build_object(
+    'game', game_id, 'seq', seq, 'until', extract(epoch from now()) + 30
+  ))
+  where d.id = device_id and d.user_id = (select auth.uid())
+    and coalesce(d.game_views->(tab_id::text)->'seq', '0'::jsonb) < to_jsonb(seq)
+$$;
+revoke all on function public.set_push_game_view(uuid, uuid, int, bigint) from public, anon;
+grant execute on function public.set_push_game_view(uuid, uuid, int, bigint) to authenticated;
+
 create or replace function public.get_push_notification(post_id int, webhook_secret text) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 begin
@@ -2720,10 +2740,8 @@ begin
       'recipients', (
         select jsonb_agg(distinct s.user_id)
         from public.subscriptions s
-        join public.profiles pr on pr.id = s.user_id
         join public.characters c on c.game = s.game and c.player = s.user_id
         where s.game = g.id and s.web_push and s.user_id <> author.player
-          and (pr.last_activity is null or pr.last_activity < now() - interval '5 minutes')
           and c.accepted and c.state <> 'deleted'
           and (p.audience is null or c.id = any(p.audience))
       )

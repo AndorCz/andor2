@@ -38,7 +38,12 @@ Deno.test('authenticates webhook, skips email, signs push and removes only expir
           return new Response(null, { status: 204 })
         }
         assert.equal(url.searchParams.get('user_id'), 'in.(a)')
-        return Response.json(['expired', 'live'].map(id => ({
+        const now = Date.now() / 1000
+        return Response.json(['expired', 'live', 'visible'].map(id => ({
+          game_views: {
+            same: { game: 1, until: id === 'visible' ? now + 30 : now - 1 },
+            other: { game: 2, until: now + 30 }
+          },
           id, endpoint: `https://fcm.googleapis.com/${id}`, p256dh: webPush.generateVAPIDKeys().publicKey, auth: 'a'.repeat(22)
         })))
       }
@@ -58,6 +63,7 @@ Deno.test('authenticates webhook, skips email, signs push and removes only expir
       body: JSON.stringify({ post_id: 1 })
     }))
     assert.equal(result.status, 200, await result.text())
+    assert.ok(!calls.includes('/visible'))
     assert.ok(!calls.includes('/emails/batch') && calls.includes('/live') && calls.includes('/expired'))
     assert.equal(calls.filter(path => path === '/rest/v1/push_devices').length, 2)
   } finally {

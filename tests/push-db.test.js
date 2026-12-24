@@ -43,6 +43,7 @@ test('push recipients, webhook and device ownership', { skip: !process.env.PUSH_
       create function get_notification_data(int) returns int language sql as $$ select 42 $$;
     `)
     await db.exec(migration)
+    await db.exec(await readFile(new URL('../supabase/migrations/20261224130610_push_game_visibility.sql', import.meta.url), 'utf8'))
     const rows = async sql => (await db.query(sql)).rows
     assert.equal((await rows('select get_notification_data(1) as value'))[0].value, 42)
     assert.equal((await rows("select 1 from pg_trigger where tgname = 'notify'")).length, 1)
@@ -56,7 +57,7 @@ test('push recipients, webhook and device ownership', { skip: !process.env.PUSH_
     assert.equal(requests.length, 1)
     assert.equal(requests[0].headers['x-notify-secret'], 'secret')
     assert.equal(requests[0].body.post_id, 1)
-    assert.deepEqual((await recipients()).sort(), [id(2), id(3)])
+    assert.deepEqual((await recipients()).sort(), [id(2), id(3), id(4)])
     await db.exec(`update posts set audience = array['${id(3)}']::uuid[]`)
     assert.deepEqual(await recipients(), [id(3)])
     await db.exec('update posts set thread = 11')
@@ -66,10 +67,22 @@ test('push recipients, webhook and device ownership', { skip: !process.env.PUSH_
 
     await db.exec("insert into push_devices(endpoint, p256dh, auth) values ('https://example.invalid', repeat('a',87), repeat('b',22))")
     assert.equal((await rows('select * from push_devices'))[0].user_id, id(1))
+    const device = (await rows('select id from push_devices'))[0].id
+    const view = (tab, game, seq) => db.query('select set_push_game_view($1, $2, $3, $4)', [device, id(tab), game, seq])
+    const views = async () => (await rows('select game_views from push_devices'))[0].game_views
+    await view(8, 67, 1)
+    await view(9, 67, 1)
+    await view(8, null, 3)
+    await view(8, 67, 2)
+    assert.equal((await views())[id(8)].game, null)
+    assert.equal((await views())[id(9)].game, 67)
     await assert.rejects(db.exec(`update push_devices set user_id = '${id(2)}'`), /row-level security/)
     await db.exec(`set request.jwt.claim.sub = '${id(2)}'`)
     assert.deepEqual(await rows('select * from push_devices'), [])
     assert.deepEqual(await rows('delete from push_devices returning id'), [])
+    await view(9, null, 2)
+    await db.exec(`set request.jwt.claim.sub = '${id(1)}'`)
+    assert.equal((await views())[id(9)].game, 67)
   } finally {
     await db.close()
   }
