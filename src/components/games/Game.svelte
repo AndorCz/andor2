@@ -1,4 +1,5 @@
 <script>
+  import { pushConfigured, pushSupported, enablePush, pushError, trackPushGame } from '@lib/browser/push'
   import { onMount } from 'svelte'
   import { tooltip } from '@lib/tooltip'
   import { showSuccess } from '@lib/toasts'
@@ -21,8 +22,13 @@
   const isStoryteller = game.characters.some(c => c.storyteller && c.player.id === user.id)
   const mentionList = $derived(game.characters.filter(char => char.state !== 'deleted').map(char => ({ id: char.id, name: char.name, type: 'character' })))
   const bookmarkId = $derived($bookmarks.games.find(b => b.id === game.id)?.bookmark_id)
-  // let notificationEnabled = game.subscription?.notification || false
+  let notificationEnabled = $state(game.subscription?.web_push || false)
+  let savingSubscription = $state(false)
   let emailEnabled = $state(game.subscription?.email || false)
+
+  $effect(() => {
+    if (isPlayer && pushConfigured && pushSupported && notificationEnabled) return trackPushGame(user.id, game.id)
+  })
 
   onMount(() => {
     // tabs are persisted for the purpose of saving with redirect (to astro)
@@ -58,20 +64,27 @@
     history.pushState({}, '', `?tab=${tab}`)
   }
 
-  /*
-  async function toggleNotification () {
-    notificationEnabled = !notificationEnabled
-    const { error } = await supabase.from('subscriptions').upsert({ user_id: user.id, game: game.id, notification: notificationEnabled }, { onConflict: 'user_id, game', ignoreDuplicates: false })
-    if (error) { return handleError(error) }
-    showSuccess(notificationEnabled ? 'Notifikace zapnuty' : 'Notifikace vypnuty')
-  }
-  */
-
-  async function toggleEmail () {
-    emailEnabled = !emailEnabled
-    const { error } = await supabase.from('subscriptions').upsert({ user_id: user.id, game: game.id, email: emailEnabled }, { onConflict: 'user_id, game', ignoreDuplicates: false })
-    if (error) { return handleError(error) }
-    showSuccess(emailEnabled ? 'E-maily zapnuty' : 'E-maily vypnuty')
+  async function toggleSubscription (channel) {
+    const push = channel === 'web_push'
+    const enabled = !(push ? notificationEnabled : emailEnabled)
+    savingSubscription = true
+    try {
+      if (push && enabled && !await enablePush(user.id)) return pushError()
+      const { error } = await supabase.from('subscriptions').upsert({ user_id: user.id, game: game.id, [channel]: enabled }, { onConflict: 'user_id, game' })
+      if (error) throw error
+      if (push) {
+        notificationEnabled = enabled
+        showSuccess(enabled ? 'Oznámení ze hry zapnuta' : 'Oznámení ze hry vypnuta')
+      } else {
+        emailEnabled = enabled
+        showSuccess(enabled ? 'E-maily zapnuty' : 'E-maily vypnuty')
+      }
+    } catch {
+      if (push) pushError()
+      else window.showError('Nastavení e-mailů se nepodařilo změnit.')
+    } finally {
+      savingSubscription = false
+    }
   }
 </script>
 
@@ -89,14 +102,14 @@
         {#key bookmarkId}
           <button onclick={() => { bookmarkId ? removeBookmark() : addBookmark() }} class='material bookmark square' class:active={bookmarkId} title={bookmarkId ? 'Odebrat záložku' : 'Sledovat'} use:tooltip>{bookmarkId ? 'bookmark_remove' : 'bookmark'}</button>
         {/key}
-        <!--
-        {#key notificationEnabled}
-          <button on:click={toggleNotification} class='material square' class:active={notificationEnabled} title={notificationEnabled ? 'Zrušit notifikace' : 'Dostávat notifikace'} use:tooltip>{notificationEnabled ? 'notifications_off' : 'notifications'}</button>
-        {/key}
-        -->
         {#if isPlayer}
+          {#if pushConfigured && pushSupported}
+            {#key notificationEnabled}
+              <button onclick={() => toggleSubscription('web_push')} disabled={savingSubscription} class='material square' class:active={notificationEnabled} aria-pressed={notificationEnabled} title={notificationEnabled ? 'Vypnout oznámení z této hry' : 'Dostávat oznámení o nových příspěvcích'} use:tooltip>{notificationEnabled ? 'notifications_off' : 'notifications'}</button>
+            {/key}
+          {/if}
           {#key emailEnabled}
-            <button onclick={toggleEmail} class='material square' class:active={emailEnabled} title={emailEnabled ? 'Zrušit e-maily' : 'Dostávat e-mailem nové příspěvky'} use:tooltip>{emailEnabled ? 'mail_off' : 'email'}</button>
+            <button onclick={() => toggleSubscription('email')} disabled={savingSubscription} class='material square' class:active={emailEnabled} title={emailEnabled ? 'Zrušit e-maily' : 'Dostávat e-mailem nové příspěvky'} use:tooltip>{emailEnabled ? 'mail_off' : 'email'}</button>
           {/key}
         {/if}
         {#if isGameOwner}

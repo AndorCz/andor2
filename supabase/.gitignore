@@ -3,3 +3,5 @@
 .temp
 .env
 migrations/*
+!migrations/20261224121614_web_push.sql
+!migrations/20261224130610_push_game_visibility.sql

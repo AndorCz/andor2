@@ -64,10 +64,31 @@ The platform is primarily targeted at Czech-speaking TTRPG players but supports 
 ### Third-party Services
 - **Database & Auth**: Supabase
 - **Hosting**: Cloudflare Pages/Workers
-- **Email**: Amazon SES
+- **Email**: Resend
 - **AI Providers**: OpenAI, Google Gemini, AIML, Replicate, DeepSeek
-- **Push Notifications**: OneSignal
+- **Push Notifications**: Web Push with VAPID via Supabase Edge Functions
 - **CAPTCHA**: Cloudflare Turnstile
+
+## Game notifications
+
+The bell controls the game subscription across devices. Enabling it also connects the current browser. Settings can disconnect one browser without changing the games. Signing out disconnects that browser. Notifications open the game thread and omit post content.
+
+### Shared database and preview
+
+The existing `notify` trigger, `get_notification_data` and `notify2` handle email. The separate `notify3` trigger and Edge Function send only Web Push. All games are eligible. Only explicit `subscriptions.web_push` opt-ins count. The old `notification` flag is ignored. Push skips only devices with a visible tab for this game. Tabs renew their visibility every 15 seconds and clear it when hidden. If a browser crashes, the last update expires after 30 seconds. The five-minute activity filter still applies to email. A post from any frontend can trigger delivery, including the live site.
+
+Cloudflare Pages previews on `*.pages.dev` connected to the Andor Supabase project use its public VAPID key. For other hosts set `PUBLIC_VAPID_KEY` at build time. Keep the private key in Edge Function secrets. Each browser origin has its own subscription, so use a stable preview hostname.
+
+### Deployment on a new project
+
+1. Generate a persistent VAPID pair in a private terminal with `npx web-push@3.6.7 generate-vapid-keys`. Set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in Supabase Edge Function secrets. Use the same public key for the frontend.
+2. Apply [the initial migration](supabase/migrations/20261224121614_web_push.sql) and [the visibility migration](supabase/migrations/20261224130610_push_game_visibility.sql) in order and run `supabase functions deploy notify3`. Leave `notify2` alone. Set `notify3_secret` to a random secret in Vault and `notify3_url` to the project's HTTPS function URL ending in `/functions/v1/notify3`. The RPC checks the webhook secret against Vault. Removing the URL pauses push delivery.
+3. Enable the bell on an HTTPS preview, then leave that account inactive for over five minutes. Post as a second player. Check public and private audiences, click-through and device opt-out. On iOS launch the site from the Home Screen.
+4. Revoke any previously logged OneSignal credentials and retire unused legacy deployments after checking their callers.
+
+### Local tests
+
+Run `deno test --allow-env --node-modules-dir=none supabase/functions/notify3/handler_test.ts` with Deno 2. HTTP requests are mocked. Set `PUSH_TEST_PGLITE` to the absolute path of an installed `@electric-sql/pglite/dist/index.js` and run `node --test tests/push-db.test.js` for the isolated migration test.
 
 ## Getting Started
 

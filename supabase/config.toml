@@ -134,3 +134,7 @@ port = 54327
 vector_port = 54328
 # Configure one of the supported backends: `postgres`, `bigquery`.
 backend = "postgres"
+
+[functions.notify3]
+# The database webhook authenticates with a dedicated Vault secret.
+verify_jwt = false

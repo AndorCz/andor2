@@ -1,4 +1,6 @@
 <script>
+  import PushSettings from '@components/user/PushSettings.svelte'
+  import { disconnectPush } from '@lib/browser/push'
   import { getHex } from '@lib/utils'
   import { tooltip } from '@lib/tooltip'
   import { supabase } from '@lib/database-browser'
@@ -62,6 +64,7 @@
 
   async function deleteUser () {
     if (!confirm('Opravdu chcete smazat svůj účet? Tato akce je nevratná.')) { return }
+    await disconnectPush()
     $activeConversation = null
     document.cookie = 'sb-access-token=; Max-Age=-99999999;'
     document.cookie = 'sb-refresh-token=; Max-Age=-99999999;'
@@ -184,6 +187,8 @@
       </select>
       <button onclick={saveThreadPageSize} class='material' disabled={savingThreadPageSize || originalThreadPageSize === threadPageSize} aria-label='Uložit počet příspěvků na stránku' title='Uložit' use:tooltip>check</button>
     </div>
+
+    <PushSettings userId={user.id} />
 
     <h2>Auto-refresh herních příspěvků</h2>
     <div class='rowInner'>
