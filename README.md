@@ -64,10 +64,26 @@ The platform is primarily targeted at Czech-speaking TTRPG players but supports 
 ### Third-party Services
 - **Database & Auth**: Supabase
 - **Hosting**: Cloudflare Pages/Workers
-- **Email**: Amazon SES
+- **Email**: Resend
 - **AI Providers**: OpenAI, Google Gemini, AIML, Replicate, DeepSeek
-- **Push Notifications**: OneSignal
+- **Push Notifications**: Web Push with VAPID via Supabase Edge Functions
 - **CAPTCHA**: Cloudflare Turnstile
+
+## Game notifications
+
+The bell controls the game subscription across devices. Enabling it also connects the current browser. Settings can disconnect one browser without changing the games. Signing out disconnects that browser. Notifications open the game thread and omit post content.
+
+### Deployment
+
+1. Generate one persistent VAPID key pair per environment with `npx web-push@3.6.7 generate-vapid-keys` in a private terminal. Store the keys securely. Set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` as Supabase Edge Function secrets. Use the same public key for the Astro build variable `PUBLIC_VAPID_KEY`. Without it the push controls stay hidden.
+2. Generate a random secret with `openssl rand -hex 32`. Save it as `NOTIFY2_SECRET` in Edge Function secrets and as `notify2_secret` in Supabase Vault. Set Vault entry `notify2_url` to the environment's HTTPS function URL ending in `/functions/v1/notify2`. Keep the existing Vault entry `resend` for email. Never commit secrets.
+3. Coordinate the switch during a quiet period. Apply [the migration](supabase/migrations/20261224000100_web_push.sql) and immediately deploy with `supabase functions deploy notify2` from the repository root. The trigger and function must match. Notifications can be missed between those steps. The function checks the webhook secret instead of a user JWT.
+4. Build and deploy the site over HTTPS. On a test account enable the bell and wait over five minutes without activity. Post as a second player. Check public and private audiences, email delivery, click-through and device opt-out. On iOS launch the site from the Home Screen.
+5. Retire the old `notify` and `onesignal` deployments if still present after checking their callers. Revoke any OneSignal credentials previously written to logs.
+
+### Local tests
+
+Run `deno test --allow-env --node-modules-dir=none supabase/functions/notify2/handler_test.ts` with Deno 2. HTTP requests are mocked. Set `PUSH_TEST_PGLITE` to the absolute path of an installed `@electric-sql/pglite/dist/index.js` and run `node --test tests/push-db.test.js` for the isolated migration test.
 
 ## Getting Started
 

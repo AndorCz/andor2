@@ -17,14 +17,16 @@ export async function sendEmail (supabase: SupabaseClient, email: Email, idempot
 
   const recipients = [...email.to].sort()
   for (let offset = 0; offset < recipients.length; offset += recipientLimit) {
-    const response = await fetch('https://api.resend.com/emails', {
+    const messages = recipients.slice(offset, offset + recipientLimit).map(to => ({ ...email, from: sender, reply_to: sender, to: [to] }))
+    const batch = messages.length > 1
+    const response = await fetch(batch ? 'https://api.resend.com/emails/batch' : 'https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${data.api_key}`,
         'Content-Type': 'application/json',
         'Idempotency-Key': `${idempotencyKey}/${offset}`
       },
-      body: JSON.stringify({ ...email, from: sender, reply_to: sender, to: recipients.slice(offset, offset + recipientLimit) })
+      body: JSON.stringify(batch ? messages : messages[0])
     })
 
     await response.body?.cancel()

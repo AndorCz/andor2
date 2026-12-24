@@ -1,3 +1,4 @@
+drop table if exists push_devices cascade;
 drop table if exists notes cascade;
 drop table if exists profiles cascade;
 drop table if exists threads cascade;
@@ -521,7 +522,7 @@ create table subscriptions (
   email boolean default false,
   created_at timestamp with time zone default current_timestamp,
   constraint subscriptions_user_id_fkey foreign key (user_id) references profiles (id) on delete cascade,
-  constraint subscriptions_game_id_fkey foreign key (game_id) references games (id) on delete cascade,
+  constraint subscriptions_game_id_fkey foreign key (game) references games (id) on delete cascade,
   constraint subscriptions_user_game_unique unique (user_id, game)
 );
 
@@ -2149,61 +2150,44 @@ end;
 $$ language plpgsql;
 
 
-create or replace function get_notification_data (post_id int) returns jsonb as $$
-declare
-  game_id int;
-  post_owner_user_id uuid;
-  is_public boolean;
-  audience uuid[];
-  user_ids uuid[];
-  user_data jsonb;
-begin
-  -- Retrieve game ID, audience, and the owner's user ID based on the character who owns the post
-  select c.game, p.audience, c.player into game_id, audience, post_owner_user_id
-  from posts p
-  join characters c on c.id = p.owner
-  where p.id = post_id and p.owner_type = 'character';
+create table public.push_devices (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references public.profiles(id) on delete cascade,
+  endpoint text not null unique check (length(endpoint) between 10 and 2048 and endpoint like 'https://%'),
+  p256dh text not null check (p256dh ~ '^[A-Za-z0-9_-]{87}$'),
+  auth text not null check (auth ~ '^[A-Za-z0-9_-]{22}$')
+);
+create index push_devices_user on public.push_devices(user_id);
+alter table public.push_devices enable row level security;
+revoke all on public.push_devices from public, anon, authenticated;
+grant select, insert, update, delete on public.push_devices to authenticated;
+grant select, delete on public.push_devices to service_role;
+create policy "Manage own push devices" on public.push_devices for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 
-  -- RAISE log 'Game ID: %, Audience: %, Post Owner User ID: %', game_id, audience, post_owner_user_id;
-
-  -- If no game_id was set, it means the post owner_type isn't 'character'
-  if game_id is null then
-    -- RAISE log 'Exiting because game_id is null.';
-    return '[]'::jsonb;
-  end if;
-
-  -- Check if the post is public
-  is_public := (audience is null);
-
-  if is_public then
-    -- Fetch all player IDs for a public post
-    select array_agg(distinct c.player) into user_ids from characters c
-    where c.game = game_id;
-    -- RAISE log 'User IDs for public post: %', user_ids;
-  else
-    -- Fetch player IDs based on specified character IDs in the audience
-    select array_agg(distinct c.player) into user_ids from characters c
-    where c.id = any(audience);
-    -- RAISE log 'User IDs for specified audience: %', user_ids;
-  end if;
-
-  -- Fetch user notification preferences and contact details
-  select jsonb_agg(jsonb_build_object('user_id', pr.id, 'name', pr.name, 'notification', s.notification, 'email', s.email, 'email_address', au.email))
-  into user_data
-  from profiles pr
-  join auth.users au on pr.id = au.id
-  join subscriptions s on pr.id = s.user_id
-  where pr.id = any(user_ids) and pr.id != post_owner_user_id and
-        (pr.last_activity is null or pr.last_activity < now() - interval '5 minutes') and
-        s.game = game_id
-  group by pr.id, s.notification, s.email, au.email;
-
-  -- RAISE log 'Final user data: %', user_data;
-
-  return coalesce(user_data, '[]'::jsonb);
-end;
-$$ language plpgsql security definer;
-
+create or replace function public.get_notification_data(post_id int) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'user_id', s.user_id, 'notification', s.notification, 'email', s.email,
+    'email_address', case when s.email then u.email end
+  )), '[]'::jsonb)
+  from public.posts p
+  join public.characters author on author.id = p.owner
+  join public.games g on g.id = author.game and g.game_thread = p.thread
+  join public.subscriptions s on s.game = g.id
+  join public.profiles pr on pr.id = s.user_id
+  join auth.users u on u.id = s.user_id
+  where p.id = post_id and p.owner_type = 'character' and not p.moderated
+    and s.user_id <> author.player and (s.email or s.notification)
+    and (pr.last_activity is null or pr.last_activity < now() - interval '5 minutes')
+    and exists (
+      select 1 from public.characters c
+      where c.game = g.id and c.player = s.user_id and c.accepted and c.state <> 'deleted'
+        and (p.audience is null or c.id = any(p.audience))
+    )
+$$;
+revoke all on function public.get_notification_data(int) from public, anon, authenticated;
+grant execute on function public.get_notification_data(int) to service_role;
 
 create or replace function delete_my_character (character_id uuid)
 returns void as $$
@@ -2679,10 +2663,49 @@ create index notes_game_idx on public.notes(game);
 -- WEBHOOKS --------------------------------------------
 
 
+-- Read the post and its audience in the same snapshot, even after an edit.
+create or replace function public.get_game_notification(post_id int) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'recipients', public.get_notification_data(p.id),
+    'content', p.content, 'audience', p.audience,
+    'character', jsonb_build_object('id', c.id, 'name', c.name, 'portrait', c.portrait,
+      'game', jsonb_build_object('id', g.id, 'name', g.name))
+  )
+  from public.posts p
+  join public.characters c on c.id = p.owner
+  join public.games g on g.id = c.game and g.game_thread = p.thread
+  where p.id = post_id and p.owner_type = 'character' and not p.moderated
+$$;
+revoke all on function public.get_game_notification(int) from public, anon, authenticated;
+grant execute on function public.get_game_notification(int) to service_role;
+
+-- Set notify2_url and notify2_secret in Vault before migrating.
+create or replace function public.notify_game_post() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  secret text;
+  target text;
+begin
+  select decrypted_secret into secret from vault.decrypted_secrets where name = 'notify2_secret';
+  select decrypted_secret into target from vault.decrypted_secrets where name = 'notify2_url';
+  if nullif(secret, '') is null or nullif(target, '') is null then
+    raise warning 'Missing notify2 configuration, skipping notification';
+    return new;
+  end if;
+  perform net.http_post(
+    url := target,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-notify-secret', secret),
+    body := jsonb_build_object('record', jsonb_build_object('id', new.id, 'owner_type', new.owner_type)),
+    timeout_milliseconds := 15000
+  );
+  return new;
+end;
+$$;
+revoke all on function public.notify_game_post() from public, anon, authenticated;
+drop trigger if exists notify on public.posts;
 create trigger notify after insert on public.posts for each row
-execute function supabase_functions.http_request (
-  'https://zwclrcefxleqmzhhfcte.supabase.co/functions/v1/notify2', 'POST', '{ "Content-Type":"application/json" }', '{}', '1000'
-);
+when (new.owner_type = 'character') execute function public.notify_game_post();
 
 
 -- STORAGE  --------------------------------------------

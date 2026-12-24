@@ -1,0 +1,72 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+test('push recipients, webhook and device ownership', { skip: !process.env.PUSH_TEST_PGLITE }, async () => {
+  const { PGlite } = await import(process.env.PUSH_TEST_PGLITE)
+  const db = new PGlite()
+  const id = n => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`
+  try {
+    await db.exec(`
+      create role authenticated;
+      create role anon;
+      create role service_role;
+      create schema auth;
+      create function auth.uid() returns uuid language sql stable as $$ select current_setting('request.jwt.claim.sub')::uuid $$;
+      grant usage on schema auth to authenticated;
+      create table auth.users (id uuid primary key, email text);
+      create table profiles (id uuid primary key, last_activity timestamptz);
+      create table games (id int, game_thread int, name text);
+      create table characters (id uuid, game int, player uuid, accepted boolean, state text, name text, portrait text);
+      create table subscriptions (user_id uuid, game int, notification boolean, email boolean);
+      create table posts (id int, owner uuid, owner_type text, thread int, moderated boolean, audience uuid[], content text);
+      create schema vault;
+      create table vault.decrypted_secrets (name text, decrypted_secret text);
+      insert into vault.decrypted_secrets values ('notify2_secret', 'secret'), ('notify2_url', 'https://example.invalid');
+      create schema net;
+      create table requests (headers jsonb, body jsonb);
+      create function net.http_post(url text, headers jsonb, body jsonb, timeout_milliseconds int) returns void language sql as $$
+        insert into public.requests values ($2, $3)
+      $$;
+      insert into games values (1, 10);
+      insert into profiles select lpad(i::text, 32, '0')::uuid, null from generate_series(1, 6) i;
+      update profiles set last_activity = now() where id = '${id(4)}';
+      insert into auth.users select id, 'test@example.org' from profiles;
+      insert into subscriptions select id, 1, true, id <> '${id(3)}' from profiles;
+      insert into characters select id, 1, id, id <> '${id(5)}', case when id = '${id(6)}' then 'deleted' else 'alive' end from profiles;
+      insert into characters values ('${id(7)}', 1, '${id(2)}', true, 'alive');
+    `)
+    const migration = await readFile(new URL('../supabase/migrations/20261224000100_web_push.sql', import.meta.url), 'utf8')
+    await db.exec(`
+      create function old_notify() returns trigger language plpgsql as $$ begin return new; end $$;
+      create trigger notify after insert on posts for each row execute function old_notify();
+      delete from vault.decrypted_secrets where name = 'notify2_secret';
+    `)
+    await assert.rejects(db.exec(migration), /Set notify2_url and notify2_secret/)
+    await db.exec("insert into vault.decrypted_secrets values ('notify2_secret', 'secret')")
+    await db.exec(migration)
+    await db.exec(`insert into posts values (1, '${id(1)}', 'character', 10, false, null), (2, '${id(1)}', 'user', 10, false, null)`)
+    const rows = async sql => (await db.query(sql)).rows
+    const recipients = async () => (await rows('select get_game_notification(1) as message'))[0].message?.recipients || []
+    const requests = await rows('select * from requests')
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].headers['x-notify-secret'], 'secret')
+    assert.equal(requests[0].body.record.id, 1)
+    assert.deepEqual((await recipients()).map(user => user.user_id).sort(), [id(2), id(3)])
+    await db.exec(`update posts set audience = array['${id(3)}']::uuid[]`)
+    assert.deepEqual(await recipients(), [{ user_id: id(3), notification: true, email: false, email_address: null }])
+    await db.exec('update posts set thread = 11')
+    assert.deepEqual(await recipients(), [])
+    await db.exec(`set role authenticated; set request.jwt.claim.sub = '${id(1)}'`)
+    await assert.rejects(db.exec('select get_game_notification(1)'), /permission denied/)
+    await assert.rejects(db.exec('select get_notification_data(1)'), /permission denied/)
+    await db.exec("insert into push_devices(endpoint, p256dh, auth) values ('https://example.invalid', repeat('a',87), repeat('b',22))")
+    assert.equal((await rows('select * from push_devices'))[0].user_id, id(1))
+    await assert.rejects(db.exec(`update push_devices set user_id = '${id(2)}'`), /row-level security/)
+    await db.exec(`set request.jwt.claim.sub = '${id(2)}'`)
+    assert.deepEqual(await rows('select * from push_devices'), [])
+    assert.deepEqual(await rows('delete from push_devices returning id'), [])
+  } finally {
+    await db.close()
+  }
+})

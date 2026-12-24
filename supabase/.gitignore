@@ -3,3 +3,4 @@
 .temp
 .env
 migrations/*
+!migrations/20261224000100_web_push.sql

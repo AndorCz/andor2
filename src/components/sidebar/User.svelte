@@ -1,4 +1,6 @@
 <script>
+  import { onMount } from 'svelte'
+  import { disconnectPush } from '@lib/browser/push'
   import { tooltip } from '@lib/tooltip'
   import { supabase } from '@lib/database-browser'
   import { uploadPortrait } from '@lib/utils'
@@ -7,11 +9,14 @@
 
   const { user = {} } = $props()
 
+  onMount(() => { disconnectPush(user.id) })
+
   async function onPortraitChange (file) {
     await uploadPortrait(supabase, user.id, 'profiles', file)
   }
 
   async function logout () {
+    await disconnectPush()
     $activeConversation = null
     document.cookie = 'sb-access-token=; Max-Age=-99999999;'
     document.cookie = 'sb-refresh-token=; Max-Age=-99999999;'
